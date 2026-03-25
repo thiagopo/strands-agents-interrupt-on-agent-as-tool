@@ -2,8 +2,8 @@ from typing import Any
 
 from strands import Agent, tool, ToolContext
 from strands.hooks import HookProvider, HookRegistry, BeforeToolCallEvent
-from strands.interrupt import InterruptException
-from strands_tools import shell, file_read, file_write, editor
+from strands.interrupt import InterruptException, CascadedInterruptException
+#from strands_tools import shell, file_read, file_write, editor
 from strands.session import FileSessionManager
 import json
 
@@ -57,7 +57,7 @@ class ApprovalHook(HookProvider):
     def _user_approval(self, event: BeforeToolCallEvent) -> None:
         tool_name = event.tool_use.get("name")
 
-        if tool_name not in ["file_read", "file_write", "editor", "shell"]:
+        if tool_name not in ["file_read", "file_write", "editor", "shell", "read_file"]:
             return
 
         interrupt_tool_name = f"user-approval_{tool_name}"
@@ -71,6 +71,10 @@ class ApprovalHook(HookProvider):
 
             event.cancel_tool = "User canceled the tool execution"
 
+@tool
+def read_file() -> str:
+    """ Read a file content from disk."""
+    pass
 
 @tool(context=True)
 def computer_science_assistant(query: str, tool_context : ToolContext) -> str:
@@ -92,45 +96,24 @@ def computer_science_assistant(query: str, tool_context : ToolContext) -> str:
         # Create the computer science agent with relevant tools
         cs_agent = Agent(
             system_prompt=COMPUTER_SCIENCE_ASSISTANT_SYSTEM_PROMPT,
-            tools=[shell, file_read, file_write, editor],
+            #model="qwen.qwen3-coder-next",
+            #tools=[shell, file_read, file_write, editor],
+            tools=[read_file],
             hooks=[ApprovalHook()],
             session_manager=FileSessionManager(storage_dir="./cs_agent_sessions", session_id=tool_context.agent.state.get("session_id")),  # Interrupt needs that agent have state saved, so session_manager is necessary
         )
 
-        # Interrupt if, for process the user response.
-        interrupt_id_existent = tool_context.agent.state.get("computer_science_assistant_interrupt_id")
-        supervisor_interrupt_response = tool_context.agent.state.get("interrupt_response")
+        interrupt_responses = tool_context.get_cascaded_interrupt_responses()
 
-        if interrupt_id_existent and supervisor_interrupt_response:
-
-            interrupt_response = {
-                "interruptResponse": {
-                    "interruptId": interrupt_id_existent,
-                    "response": supervisor_interrupt_response
-                }
-            }
-            agent_response = cs_agent([interrupt_response])
-
-            # Clean state about interruption.
-            tool_context.agent.state.set("computer_science_assistant_interrupt_id", None)
-            tool_context.agent.state.set("interrupt_response", None)
+        if interrupt_responses:
+            agent_response = cs_agent(interrupt_responses)
         else:
             agent_response = cs_agent(formatted_query)
 
         # 1st Interrupt - check if the hook ApprovalHook raise an interrupt
         if agent_response.stop_reason == "interrupt":
-
-            # Only one user-approval interrupt per time is supported in this demonstration.
-            interrupt = agent_response.interrupts[0]
-            if interrupt.name.startswith("user-approval_"):
-
-                # Strands do not provide access to interrupt state of agents (only on results), so, we need to use orchestrator state to store controls.
-                # this state could be 
-                tool_context.agent.state.set("computer_science_assistant_interrupt_id", interrupt.id)
-
-                # this will raise and 2nd InterruptException, that will be caugth by teachers assistant.
-                tool_context.interrupt(name=interrupt.name,
-                                              reason={"tool_usage": interrupt.reason.get("tool_usage", {})})
+            print("Interrupted by user")
+            tool_context.cascade_interrupts(agent_response.interrupts)
 
         text_response = str(agent_response)
 
@@ -140,7 +123,12 @@ def computer_science_assistant(query: str, tool_context : ToolContext) -> str:
         return "I apologize, but I couldn't process your computer science question. Please try rephrasing or providing more specific details about what you're trying to learn or accomplish."
     # Interrupt - catch and re-raise the InterruptException until reach techears_assistasnt
     except InterruptException as interrupt_exception:
+        print(f">>> InterruptException: {interrupt_exception}")
         raise interrupt_exception
+    except CascadedInterruptException as cascade_interrupt_exception:
+        print(f">>> CascadedInterruptException: {cascade_interrupt_exception}")
+        raise cascade_interrupt_exception
     except Exception as e:
         # Return specific error message for computer science processing
+        print(f"Error occured: {e}")
         return f"Error processing your computer science query: {str(e)}"

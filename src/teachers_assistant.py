@@ -86,7 +86,6 @@ if __name__ == "__main__":
                 }
                 current_interrupt_id = None
                 # We need to put the id on state, cause Strands do not allow the sub-agent access orchestrator interrupt state (using tool_content)
-                teacher_agent.state.set("interrupt_response", user_input)
 
                 response = teacher_agent([interrupt_response])
 
@@ -96,6 +95,7 @@ if __name__ == "__main__":
                 )
 
             if response.stop_reason == "interrupt":
+                print("Interrupt on orchestrator. Result:"+ str(response))
                 interrupt = response.interrupts[0]
                 if interrupt.name.startswith("user-approval_"):
                     current_interrupt_id = interrupt.id

@@ -1484,7 +1484,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "strands-agents", specifier = ">=1.30.0" },
+    { name = "strands-agents" },
     { name = "strands-agents-tools", specifier = ">=0.2.22" },
 ]
 
